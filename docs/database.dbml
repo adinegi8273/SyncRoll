@@ -1,0 +1,166 @@
+Enum user_role {
+  admin
+  faculty
+  student
+}
+
+Enum attendance_status {
+  present
+  absent
+  late
+  excused
+}
+
+Enum session_status {
+  scheduled
+  open
+  closed
+  cancelled
+}
+
+Enum sync_status {
+  accepted
+  conflict
+  rejected
+}
+
+Enum outbox_status {
+  pending
+  processing
+  delivered
+  failed
+}
+
+Table users {
+  id uuid [pk]
+  email varchar(255) [unique, not null]
+  password_hash varchar(255) [not null]
+  role user_role [not null]
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+}
+
+Table departments {
+  id uuid [pk]
+  name varchar(100) [not null]
+  code varchar(20) [unique, not null]
+}
+
+Table faculty {
+  id uuid [pk]
+  user_id uuid [unique, not null, ref: > users.id]
+  department_id uuid [not null, ref: > departments.id]
+  employee_code varchar(30) [unique, not null]
+  full_name varchar(150) [not null]
+}
+
+Table students {
+  id uuid [pk]
+  user_id uuid [unique, ref: > users.id]
+  department_id uuid [not null, ref: > departments.id]
+  roll_number varchar(30) [unique, not null]
+  full_name varchar(150) [not null]
+}
+
+Table academic_terms {
+  id uuid [pk]
+  name varchar(100) [unique, not null]
+  start_date date [not null]
+  end_date date [not null]
+}
+
+Table sections {
+  id uuid [pk]
+  department_id uuid [not null, ref: > departments.id]
+  term_id uuid [not null, ref: > academic_terms.id]
+  name varchar(50) [not null]
+
+  indexes {
+    (department_id, term_id, name) [unique]
+  }
+}
+
+Table student_enrollments {
+  id uuid [pk]
+  student_id uuid [not null, ref: > students.id]
+  section_id uuid [not null, ref: > sections.id]
+  enrolled_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (student_id, section_id) [unique]
+  }
+}
+
+Table subjects {
+  id uuid [pk]
+  department_id uuid [not null, ref: > departments.id]
+  subject_code varchar(30) [unique, not null]
+  name varchar(150) [not null]
+}
+
+Table class_sessions {
+  id uuid [pk]
+  faculty_id uuid [not null, ref: > faculty.id]
+  subject_id uuid [not null, ref: > subjects.id]
+  section_id uuid [not null, ref: > sections.id]
+  starts_at timestamptz [not null]
+  ends_at timestamptz
+  status session_status [not null, default: 'scheduled']
+
+  indexes {
+    (section_id, subject_id, starts_at) [unique]
+    (faculty_id, starts_at)
+  }
+}
+
+Table attendance_records {
+  id uuid [pk]
+  session_id uuid [not null, ref: > class_sessions.id]
+  student_id uuid [not null, ref: > students.id]
+  recorded_by uuid [not null, ref: > users.id]
+  status attendance_status [not null]
+  version int [not null, default: 1]
+  recorded_at timestamptz [not null]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (session_id, student_id) [unique]
+  }
+}
+
+Table sync_operations {
+  operation_id uuid [pk]
+  actor_id uuid [not null, ref: > users.id]
+  payload_hash varchar(64) [not null]
+  status sync_status [not null]
+  response_data jsonb
+  processed_at timestamptz [not null, default: `now()`]
+}
+
+Table erp_outbox {
+  id uuid [pk]
+  attendance_id uuid [not null, ref: > attendance_records.id]
+  attendance_version int [not null]
+  payload jsonb [not null]
+  status outbox_status [not null, default: 'pending']
+  retry_count int [not null, default: 0]
+  next_retry_at timestamptz
+  last_error text
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (attendance_id, attendance_version) [unique]
+    (status, next_retry_at)
+  }
+}
+
+Table audit_logs {
+  id uuid [pk]
+  user_id uuid [ref: > users.id]
+  action varchar(100) [not null]
+  entity_type varchar(50) [not null]
+  entity_id uuid
+  old_data jsonb
+  new_data jsonb
+  created_at timestamptz [not null, default: `now()`]
+}
