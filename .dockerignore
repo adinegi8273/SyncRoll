@@ -1,0 +1,9 @@
+**
+!alembic.ini
+!backend
+!web
+**/__pycache__
+**/node_modules
+**/dist
+**/test-results
+**/.env*

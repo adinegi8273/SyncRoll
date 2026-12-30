@@ -1,164 +1,109 @@
-# SyncRoll
+# SyncRoll 2.0
 
-**Offline-first attendance system that automatically syncs with your ERP.**
+SyncRoll is an attendance register for colleges that keeps working when the internet, our own server or the college ERP is down. A teacher's marks are saved on the device first. They are then sent to PostgreSQL, and from there to the ERP.
 
-SyncRoll is a web application that lets faculty mark student attendance even when the ERP is unreachable due to internet or server issues. Attendance is stored locally and automatically synchronized with the ERP backend as soon as connectivity is restored.
+The college ERP in this project is **simulated**. Connecting a real ERP needs access to its API and a change in one class (`ERPClient` in `backend/app/services/erp.py`).
 
----
+## What it does
 
-## Problem Statement
+- **Teachers** mark attendance online or offline, see what is not synced yet, and decide what to do when somebody else changed the same student.
+- **Students** see their percentage for each subject, and how many classes they need to reach 75%.
+- **Administrators** manage logins, students, sections and classes, import students from CSV, download reports, and watch ERP delivery.
 
-- Teachers often can't mark attendance directly into the ERP due to internet or server downtime.
-- As a workaround, they resort to manual methods — pen and paper, or noting roll numbers separately — and re-enter the data later.
-- This is time-consuming, since faculty must repeatedly check ERP/internet availability before they can mark attendance properly.
-
-## Why SyncRoll
-
-Existing offline-attendance tools (e.g. AttendFy, Jibble) solve basic offline capture and auto-sync, but share common gaps:
-
-- **No sync visibility** — users can't tell if data is still unsynced on their device.
-- **Weak conflict/duplicate handling** — edge cases like the same record being edited twice aren't well managed.
-- **Poor error feedback** — failed syncs don't give clear next steps.
-- **Storage dependency risk** — data can be lost if local storage fills up or gets corrupted.
-- **Rigid integrations** — most tools are locked to their own backend rather than flexible ERP/database schemas.
-
-SyncRoll is designed specifically for classroom/ERP workflows, with robust sync visibility, conflict resolution, and error handling built in from the start.
-
-## Objectives
-
-- Synchronize attendance with the backend in real time whenever internet is available.
-- Show faculty a clear dashboard of **synced**, **pending**, and **failed** attendance records, with failed requests retained for retry.
-- Provide a feedback mechanism for surfacing app issues and enabling continuous improvement.
-
----
-
-## Tech Stack
-
-| Layer | Technology |
-|---|---|
-| Frontend | React, Vite, Dexie.js, Axios, UUID |
-| Backend | Python, FastAPI, SQLAlchemy ORM |
-| Local DB | IndexedDB (via Dexie.js) |
-| Server DB | PostgreSQL |
-| Security | JWT tokens, password hashing (passlib) |
-
-## System Architecture
+## How a mark travels
 
 ```
-CLIENT SIDE (Browser / React)                 SERVER SIDE
-┌───────────────────────────┐
-│   UI Components            │
-│ (Attendance Interface,     │
-│  Selectors)                │
-└─────────────┬───────────────┘
-              │
-   ┌──────────┴──────────┐
-   │                      │
-┌────────────┐   ┌─────────────────┐        ┌──────────────────┐
-│ Local       │   │ Sync Engine     │        │ FastAPI Backend  │
-│ Storage     │◄─►│ (Network Monitor,│──HTTPS─►│ (Python)         │
-│ (IndexedDB/ │   │  Conflict Logic)│  REST   └────────┬──────────┘
-│  Dexie.js)  │   └─────────────────┘  (Axios          │
-└────────────┘                          + JWT)  ┌──────┴───────────┐
-                                                 │ Auth Service     │
-                                                 │ (JWT & Passlib)  │
-                                                 └──────┬───────────┘
-                                                         │ SQLAlchemy ORM
-                                                 ┌──────┴───────────┐
-                                                 │ PostgreSQL        │
-                                                 │ (Main Database)   │
-                                                 └────────────────────┘
+Teacher taps "Present"
+  -> IndexedDB on the device          (works offline)
+  -> POST /api/v1/sync/attendance     (when the server is reachable)
+  -> one PostgreSQL transaction:
+       attendance record + ERP outbox row + audit log
+  -> worker sends the outbox row      (retries until the ERP confirms it)
+  -> college ERP
 ```
 
-### Core Components
+| Problem | Solution | Code |
+|---|---|---|
+| The answer is lost and the device sends again | Every change has a UUID, and the server remembers its answer | `services/sync.py` |
+| Two people change the same student | Version numbers. The second change becomes a conflict | `services/sync.py` |
+| Two requests arrive at the same moment | The class row is locked during the change | `services/sync.py` |
+| The server stops between saving and telling the ERP | Transactional outbox | `services/sync.py`, `services/erp.py` |
+| The ERP is down | Retries with exponential backoff | `services/erp.py` |
+| The teacher taps again while a change is being sent | Sent changes are frozen, and the new tap waits behind them | `web/src/lib/queue.ts` |
 
-- **Frontend (The Vault)** — Built with React + Vite, using IndexedDB (via Dexie.js) as local storage so faculty can mark attendance directly on-device even when offline.
-- **Sync Engine (The Brain)** — The project's core innovation. Continuously monitors network status; once online, automatically pushes records to the server with retry logic and conflict detection to prevent duplicates.
-- **Backend (The Validator)** — A FastAPI (Python) server that validates incoming sync requests and ensures data integrity.
-- **Database & Security** — Permanent records live in PostgreSQL. The system is secured with JWT-based authentication and password hashing.
+## Technology
 
----
+FastAPI, SQLAlchemy, Alembic, PostgreSQL, JWT, Argon2, React, TypeScript, Tailwind CSS, Dexie.js (IndexedDB), a PWA service worker, Pytest, Vitest, Playwright, Docker and GitHub Actions.
 
-## Development Roadmap
+## Run it on your computer
 
-### Phase 1 — Setup (Days 1–2)
-- Install Node.js, Python, PostgreSQL
-- Create React frontend with Vite
-- Set up FastAPI backend
-- Connect frontend to backend API
+You need Python 3.12 or newer, PostgreSQL and Node.js 22.12 or newer.
 
-### Phase 2 — Authentication (Days 3–5)
-- Build login system with JWT tokens
-- Create faculty user database table
-- Implement password hashing
-- Add login UI component
+1. Copy `.env.example` to `.env` and fill in your own values.
+2. Install, create the tables, and create the first administrator:
 
-### Phase 3 — Offline Storage (Days 6–8)
-- Set up IndexedDB using Dexie.js
-- Create tables: `attendance_logs`, `subjects`, `sections`, `students`
-- Generate unique IDs (UUID) for offline records
-- Build offline storage service functions
+   ```
+   python -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   pip install -r backend/requirements.txt
+   python -m alembic upgrade head
+   python -m backend.app.core.create_admin
+   ```
 
-### Phase 4 — UI Components (Days 9–12)
-- Create attendance marking interface
-- Add subject and section selectors
-- Build student list with present/absent toggles
-- Implement bulk actions (mark all present/absent)
-- Show sync status indicators
+3. Optional demo data. It prints a password for a demo teacher and student:
 
-### Phase 5 — Sync Engine (Days 13–16) — *Core Innovation*
-- Build network monitor to detect online/offline status
-- Create sync service to push pending records to backend
-- Implement conflict detection (duplicate prevention)
-- Add retry logic for failed syncs
-- Generate checksums to verify data integrity
-- Use device fingerprinting to prevent duplicate submissions
+   ```
+   python -m backend.app.core.seed_demo
+   ```
 
-### Phase 6 — Backend API (Days 17–19)
-- Create sync endpoint: `POST /api/sync/attendance`
-- Validate incoming data from frontend
-- Check for duplicate records in database
-- Save valid records to PostgreSQL
-- Return sync results (success/error) per record
+4. Build the web app:
 
-### Phase 7 — Testing (Days 20–21)
-- Test online mode: mark attendance → verify in database
-- Test offline mode: stop backend → mark attendance → check IndexedDB
-- Restart backend → verify automatic sync within 30 seconds
-- Test conflict detection with duplicate submissions
+   ```
+   cd web
+   npm install
+   npm run build
+   cd ..
+   ```
 
----
+5. Start the API, the worker and the simulated ERP together:
 
-## Future Enhancements
+   ```
+   python run_all.py
+   ```
 
-- **Mobile Apps** — Bring SyncRoll to smartphones with biometric auth and QR scanning
-- **Admin Dashboard** — Monitor system activity, generate reports, resolve conflicts
-- **Student/Parent Portal** — Let students track attendance and keep parents informed
-- **AI Features** — Facial recognition, pattern detection, smart suggestions
-- **ERP Integration** — Connect with existing institutional systems via APIs
+Open the app at http://127.0.0.1:8000/app/ and the API docs at http://127.0.0.1:8000/docs.
 
----
+To change the web app, keep `run_all.py` running and use `npm run dev` inside `web`. It shows changes at once, at http://localhost:5173/app/. Offline page loading only works in the built version.
 
-## Getting Started
+### Put it online
 
-```bash
-# Clone the repository
-git clone <repo-url>
-cd syncroll
+`render.yaml` describes a free deployment on Render, with the database on Neon. One container runs the API, the worker and the simulated ERP (`backend/app/hosted.py`). Set `DATABASE_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` and `DEMO_PASSWORD` when Render asks. The demo password is shown to every visitor, so never reuse it.
 
-# Backend setup
-cd backend
-pip install -r requirements.txt
-uvicorn main:app --reload
+### With Docker
 
-# Frontend setup
-cd frontend
-npm install
-npm run dev
+```
+docker compose up --build
+docker compose exec api python -m backend.app.core.create_admin
 ```
 
-> Update this section once your actual folder structure and setup scripts are finalized.
+## Tests
 
-## License
+```
+python -m pytest backend/tests -v      # API, sync, ERP and permissions
+cd web
+npm test                               # offline queue
+$env:DEMO_PASSWORD="..."; npm run e2e  # real browser, needs the app running and demo data
+```
 
-Specify your project's license here.
+Run `npx playwright install chromium` once before the browser tests. The backend tests use your database but undo every change.
+
+## Known limits
+
+- The ERP is simulated and keeps its data in memory.
+- An access token works for 30 minutes and cannot be cancelled early, except by deactivating the account. Changing a password does not end other sessions.
+- Failed logins are counted in memory, for each server process.
+- Student names and unsynced marks are stored unencrypted in the teacher's browser, so the device itself should have a password.
+- For real use, put the API behind HTTPS. Offline mode needs HTTPS everywhere except on localhost.
+- It has not been deployed to AWS yet.
+
+The first version of the project is still in `Back-end/`, `frontend/` and `Sql_Codes/`.

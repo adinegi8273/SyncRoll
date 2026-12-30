@@ -1,0 +1,58 @@
+@import 'tailwindcss';
+
+/*
+ * The look comes from the paper attendance register: green cover,
+ * ruled lines, a red margin line, and pencil that becomes ink.
+ */
+@theme {
+  --font-sans: 'Mukta', system-ui, sans-serif;
+  --color-cover: #1f4d3f;
+  --color-cover-deep: #173a30;
+  --color-paper: #f6f9f8;
+  --color-rule: #c3d5d2;
+  --color-ink: #1b2a5b;
+  --color-body: #26323a;
+  --color-pencil: #5d6a70;
+  --color-margin: #c8372d;
+  --color-late: #8a5a00;
+}
+
+@layer base {
+  body { @apply bg-paper font-sans text-body antialiased; }
+  h1 { @apply text-2xl font-bold text-ink; }
+  h2 { @apply text-lg font-bold text-ink; }
+  button { @apply cursor-pointer disabled:cursor-not-allowed; }
+  :focus-visible { @apply outline-3 outline-offset-2 outline-ink; }
+  th { @apply text-left font-medium text-pencil; }
+}
+
+@layer components {
+  .field {
+    @apply w-full rounded-sm border border-pencil/60 bg-white px-3 py-2 text-base;
+  }
+  .button {
+    @apply inline-flex min-h-10 items-center justify-center rounded-sm bg-ink px-4 py-1.5 font-medium text-white
+      hover:bg-ink/90 disabled:bg-pencil/50;
+  }
+  .button-quiet {
+    @apply inline-flex min-h-10 items-center justify-center rounded-sm border border-ink/50 px-4 py-1.5 font-medium text-ink
+      hover:bg-ink/5 disabled:border-pencil/40 disabled:text-pencil;
+  }
+  .ruled > * { @apply border-b border-rule; }
+  .table-wrap { @apply overflow-x-auto; }
+  .table-wrap table { @apply w-full border-collapse; }
+  .table-wrap th, .table-wrap td { @apply border-b border-rule py-2 pr-4 align-top; }
+
+  /* One letter in the register. Dashed = pencil, filled = ink. */
+  .mark {
+    @apply grid size-11 place-items-center rounded-sm border border-rule bg-white text-lg font-bold text-pencil;
+  }
+  .mark:hover:enabled { @apply border-ink; }
+  .mark[data-ink='saved'] { @apply border-transparent text-white; background: var(--tone); }
+  .mark[data-ink='pencil'] {
+    @apply border-2 border-dashed;
+    border-color: var(--tone);
+    color: var(--tone);
+    background: repeating-linear-gradient(-45deg, #fff 0 5px, #e4eceb 5px 7px);
+  }
+}

@@ -1,0 +1,61 @@
+# docker compose up --build
+# Passwords come from your .env file.
+
+x-app: &app
+  build: .
+  image: syncroll
+  restart: unless-stopped
+  environment: &settings
+    DB_HOST: db
+    DB_PORT: 5432
+    DB_NAME: ${DB_NAME}
+    DB_USER: ${DB_USER}
+    DB_PASSWORD: ${DB_PASSWORD}
+    JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+    ERP_BASE_URL: http://erp:9000
+    ERP_API_KEY: ${ERP_API_KEY:-dev-erp-key}
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 3s
+      retries: 20
+
+  migrate:
+    <<: *app
+    restart: "no"
+    command: alembic upgrade head
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *app
+    command: python -m backend.app.worker
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  erp:
+    <<: *app
+    command: uvicorn backend.erp_simulator.main:app --host 0.0.0.0 --port 9000
+
+volumes:
+  db-data:
